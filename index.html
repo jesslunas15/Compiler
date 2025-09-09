@@ -77,79 +77,87 @@
 
   <!-- SheetJS library -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-  <script>
-    let mergedData = [];
-    let firstDate = "merged"; // default if no file uploaded
+  <!-- SheetJS library -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<!-- JSZip library -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
 
-    document.getElementById("fileInput").addEventListener("change", processFiles);
-    document.getElementById("provinceSelect").addEventListener("change", updateProvince);
+<script>
+  let groupedData = {}; // store merged data per group
+  let groupDates = {};  // store DATE prefix for naming files
 
-    async function processFiles(event) {
-      const input = event.target;
-      if (!input.files.length) {
-        return;
+  document.getElementById("fileInput").addEventListener("change", processFiles);
+  document.getElementById("provinceSelect").addEventListener("change", updateProvince);
+
+  async function processFiles(event) {
+    const input = event.target;
+    if (!input.files.length) return;
+
+    groupedData = {}; // reset
+    groupDates = {};
+    const selectedProvince = document.getElementById("provinceSelect").value;
+
+    for (let file of input.files) {
+      const arrayBuffer = await file.arrayBuffer();
+      const workbook = XLSX.read(arrayBuffer, { type: "array" });
+      const sheetName = workbook.SheetNames[0];
+      const sheet = workbook.Sheets[sheetName];
+      const data = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+      // Extract DATE, CODE, NAME from filename
+      const fileName = file.name.replace(".xlsx", "");
+      const [DATE, CODE, NAME] = fileName.split("_");
+      const groupKey = DATE; // group files by DATE number prefix
+
+      if (!groupedData[groupKey]) {
+        groupedData[groupKey] = [];
+        groupDates[groupKey] = DATE || "merged";
       }
 
-      mergedData = []; // reset data
-      const selectedProvince = document.getElementById("provinceSelect").value;
-
-      for (let idx = 0; idx < input.files.length; idx++) {
-        const file = input.files[idx];
-        const arrayBuffer = await file.arrayBuffer();
-        const workbook = XLSX.read(arrayBuffer, { type: "array" });
-        const sheetName = workbook.SheetNames[0];
-        const sheet = workbook.Sheets[sheetName];
-        const data = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-
-        // Extract DATE, CODE, NAME from filename
-        const fileName = file.name.replace(".xlsx", "");
-        const [DATE, CODE, NAME] = fileName.split("_");
-
-        if (idx === 0) {
-          firstDate = DATE || "merged"; // store first file's DATE
-        }
-
-        // Process rows (skip first row of the uploaded file)
-        for (let i = 1; i < data.length; i++) {
-          const row = data[i];
-          mergedData.push([
-            CODE || "",
-            NAME || "",
-            row[0] || "",
-            "V",
-            selectedProvince,
-            row[1] || ""
-          ]);
-        }
+      // Process rows (skip first row of file)
+      for (let i = 1; i < data.length; i++) {
+        const row = data[i];
+        groupedData[groupKey].push([
+          CODE || "",
+          NAME || "",
+          row[0] || "",
+          "V",
+          selectedProvince,
+          row[1] || ""
+        ]);
       }
-
-      displayPreview();
     }
 
-    function updateProvince() {
-      if (!mergedData.length) return;
+    displayPreview();
+  }
 
-      const selectedProvince = document.getElementById("provinceSelect").value;
-      mergedData = mergedData.map(row => {
+  function updateProvince() {
+    const selectedProvince = document.getElementById("provinceSelect").value;
+    for (let key in groupedData) {
+      groupedData[key] = groupedData[key].map(row => {
         row[4] = selectedProvince;
         return row;
       });
+    }
+    displayPreview();
+  }
 
-      displayPreview();
+  function displayPreview() {
+    const preview = document.getElementById("preview");
+    if (!Object.keys(groupedData).length) {
+      preview.innerHTML = "<p>No data to display.</p>";
+      return;
     }
 
-    function displayPreview() {
-      const preview = document.getElementById("preview");
-      if (!mergedData.length) {
-        preview.innerHTML = "<p>No data to display.</p>";
-        return;
-      }
-
-      let html = "<table><thead><tr>";
+    let html = "";
+    for (let key in groupedData) {
+      html += `<h3>Group ${key}</h3>`;
+      html += "<table><thead><tr>";
       html += "<th>Code</th><th>Name</th><th>Data Col1</th><th>V</th><th>Province</th><th>Data Col2</th>";
       html += "</tr></thead><tbody>";
 
-      mergedData.forEach(row => {
+      groupedData[key].forEach(row => {
         html += "<tr>";
         row.forEach(cell => {
           html += `<td>${cell}</td>`;
@@ -157,29 +165,34 @@
         html += "</tr>";
       });
 
-      html += "</tbody></table>";
-      preview.innerHTML = html;
+      html += "</tbody></table><br>";
+    }
+    preview.innerHTML = html;
+  }
+
+  async function downloadFile() {
+    if (!Object.keys(groupedData).length) {
+      alert("No data to download. Please upload files first.");
+      return;
     }
 
-    function downloadFile() {
-      if (!mergedData.length) {
-        alert("No data to download. Please upload files first.");
-        return;
-      }
+    const zip = new JSZip();
 
-      const ws = XLSX.utils.aoa_to_sheet(mergedData);
+    for (let key in groupedData) {
+      const ws = XLSX.utils.aoa_to_sheet(groupedData[key]);
       const csv = XLSX.utils.sheet_to_csv(ws);
 
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${firstDate}.csv`; // use DATE as filename
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      // Add each CSV to the zip file
+      zip.file(`${groupDates[key]}.csv`, csv);
     }
-  </script>
+
+    // Generate the zip and download
+    const content = await zip.generateAsync({ type: "blob" });
+    saveAs(content, "merged_groups.zip");
+  }
+</script>
+
+
 </body>
 </html>
+
